@@ -126,6 +126,11 @@
       background: #ffebee;
       color: var(--error);
     }
+    .status-box.info {
+      display: block;
+      background: #f3edf6;
+      color: var(--primary);
+    }
   </style>
 </head>
 <body>
@@ -155,20 +160,24 @@
   </div>
 
   <script>
-    const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec';
+    const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/AKfycbzIrdA41jMQb6yASooRCaBzqQeQvwO3G8VJIhv-naZv6-c93ZOhEWMiGCOoBcEsOrM8uQ/exec';
 
     let selectedCategory = '美甲';
     let html5QrCode = null;
     let isScanning = false;
+    let isStarting = false;
 
-    // 從網址參數讀取 ig_user_id（例如 ?ig_user_id=17841400000000000）
-    (function initPresetParams() {
+    // 載入後：自動帶入網址參數 ig_user_id，並自動嘗試開啟後鏡頭
+    window.addEventListener('DOMContentLoaded', () => {
       const params = new URLSearchParams(window.location.search);
       const presetId = (params.get('ig_user_id') || '').trim();
       if (presetId) {
         document.getElementById('igUserId').value = presetId;
       }
-    })();
+
+      // 自動嘗試啟動後鏡頭掃描
+      startScanner(true);
+    });
 
     function selectCategory(el) {
       document.querySelectorAll('.radio-card').forEach(c => c.classList.remove('active'));
@@ -177,46 +186,78 @@
     }
 
     async function toggleScanner() {
+      if (isScanning) {
+        await stopScanner('重新掃描 QR Code');
+      } else {
+        await startScanner(false);
+      }
+    }
+
+    async function startScanner(isAutoStart) {
+      if (isScanning || isStarting) return;
+      isStarting = true;
+
       const readerEl = document.getElementById('reader');
       const btn = document.getElementById('toggleScanBtn');
 
-      if (isScanning && html5QrCode) {
-        await html5QrCode.stop();
-        readerEl.style.display = 'none';
-        btn.textContent = '開啟相機掃描 QR Code';
-        isScanning = false;
-        return;
-      }
-
       readerEl.style.display = 'block';
       btn.textContent = '關閉相機掃描';
-      html5QrCode = new Html5Qrcode('reader');
 
       try {
+        if (!html5QrCode) {
+          html5QrCode = new Html5Qrcode('reader');
+        }
+
         await html5QrCode.start(
           { facingMode: 'environment' },
           { fps: 10, qrbox: { width: 220, height: 220 } },
           async (decodedText) => {
             document.getElementById('qrCodeRaw').value = decodedText.trim();
-            await html5QrCode.stop();
-            readerEl.style.display = 'none';
-            btn.textContent = '重新掃描 QR Code';
-            isScanning = false;
+            await stopScanner('重新掃描 QR Code');
+            showStatus('QR Code 掃描成功，請確認登記項目後送出。', 'ok');
           },
           () => {}
         );
         isScanning = true;
       } catch (err) {
-        showStatus('無法開啟相機（請確認使用 HTTPS 與允許相機權限），或直接手動輸入 QR Code 內容。', false);
         readerEl.style.display = 'none';
         btn.textContent = '開啟相機掃描 QR Code';
         isScanning = false;
+
+        if (isAutoStart) {
+          showStatus(
+            '請點選「開啟相機掃描 QR Code」允許使用鏡頭，或直接於上方輸入框填寫編號。',
+            'info'
+          );
+        } else {
+          showStatus(
+            '無法開啟相機（請確認使用 HTTPS 與允許相機權限），或直接手動輸入 QR Code 內容。',
+            'err'
+          );
+        }
+      } finally {
+        isStarting = false;
       }
+    }
+
+    async function stopScanner(buttonLabel) {
+      const readerEl = document.getElementById('reader');
+      const btn = document.getElementById('toggleScanBtn');
+      try {
+        if (html5QrCode && isScanning) {
+          await html5QrCode.stop();
+        }
+      } catch (e) {
+        // 忽略停止時的非致命錯誤
+      }
+      readerEl.style.display = 'none';
+      btn.textContent = buttonLabel || '開啟相機掃描 QR Code';
+      isScanning = false;
     }
 
     async function submitForm() {
       if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes('YOUR_DEPLOYMENT_ID')) {
-        showStatus('請先在 index.html 填入正確的 Google Apps Script Web App 網址。', false);
+        showStatus('請先在 index.html 填入正確的 Google Apps Script Web App 網址。', 'err');
         return;
       }
 
@@ -232,7 +273,6 @@
       submitBtn.textContent = '登記中...';
 
       try {
-        // 使用 text/plain;charset=utf-8 避免瀏覽器發出 CORS OPTIONS 預檢請求
         const response = await fetch(GAS_WEB_APP_URL, {
           method: 'POST',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -245,24 +285,24 @@
         if (res && res.ok) {
           showStatus(
             `${res.message}\n紀錄編號：${res.record_id}\nIG 通知狀態：${res.ig_notify_status}`,
-            true
+            'ok'
           );
           document.getElementById('qrCodeRaw').value = '';
         } else {
-          showStatus(res ? res.message : '登記失敗，請稍後再試', false);
+          showStatus(res ? res.message : '登記失敗，請稍後再試', 'err');
         }
       } catch (err) {
-        showStatus('連線或解析失敗：' + err.message, false);
+        showStatus('連線或解析失敗：' + err.message, 'err');
       } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = '送出登記';
       }
     }
 
-    function showStatus(msg, isOk) {
+    function showStatus(msg, type) {
       const box = document.getElementById('statusBox');
       box.textContent = msg;
-      box.className = 'status-box ' + (isOk ? 'ok' : 'err');
+      box.className = 'status-box ' + (type || 'info');
     }
   </script>
 </body>
