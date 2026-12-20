@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <title>一方工作室｜優惠與保養登記</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    :root {
+      --primary: #6b4e71;
+      --bg: #f7f5f8;
+      --card: #ffffff;
+      --text: #2c2430;
+      --muted: #6e6375;
+      --border: #dfd8e3;
+      --success: #2e7d32;
+      --error: #c62828;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .container {
+      max-width: 460px;
+      margin: 0 auto;
+      background: var(--card);
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0 0 6px;
+      text-align: center;
+      color: var(--primary);
+    }
+    .subtitle {
+      font-size: 13px;
+      color: var(--muted);
+      text-align: center;
+      margin-bottom: 18px;
+    }
+    label {
+      display: block;
+      font-size: 14px;
+      font-weight: 600;
+      margin: 14px 0 6px;
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 15px;
+      background: #fff;
+    }
+    #reader {
+      width: 100%;
+      border-radius: 10px;
+      overflow: hidden;
+      margin-top: 8px;
+      border: 1px solid var(--border);
+    }
+    .btn {
+      width: 100%;
+      padding: 13px;
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      margin-top: 12px;
+    }
+    .btn-scan {
+      background: #efeaf2;
+      color: var(--primary);
+    }
+    .btn-submit {
+      background: var(--primary);
+      color: #fff;
+      margin-top: 20px;
+    }
+    .btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+    .radio-group {
+      display: flex;
+      gap: 10px;
+    }
+    .radio-card {
+      flex: 1;
+      text-align: center;
+      padding: 12px;
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 14px;
+    }
+    .radio-card.active {
+      border-color: var(--primary);
+      background: #f3edf6;
+      color: var(--primary);
+    }
+    .status-box {
+      margin-top: 16px;
+      padding: 12px;
+      border-radius: 10px;
+      font-size: 14px;
+      display: none;
+      line-height: 1.5;
+      white-space: pre-line;
+    }
+    .status-box.ok {
+      display: block;
+      background: #e8f5e9;
+      color: var(--success);
+    }
+    .status-box.err {
+      display: block;
+      background: #ffebee;
+      color: var(--error);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>一方工作室｜優惠與保養登記</h1>
+    <div class="subtitle">掃描優惠 QR Code 或飾品編號完成登記</div>
+
+    <label for="igUserId">IG 使用者 ID（由專屬連結自動帶入）</label>
+    <input type="text" id="igUserId" placeholder="選填：IG 系統 User ID" />
+
+    <label for="customerName">稱呼 / 暱稱（選填）</label>
+    <input type="text" id="customerName" placeholder="例如：王小姐" />
+
+    <label>登記項目</label>
+    <div class="radio-group">
+      <div class="radio-card active" data-value="美甲" onclick="selectCategory(this)">美甲</div>
+      <div class="radio-card" data-value="創意飾品" onclick="selectCategory(this)">創意飾品</div>
+    </div>
+
+    <label for="qrCodeRaw">QR Code 內容 / 飾品編號</label>
+    <input type="text" id="qrCodeRaw" placeholder="例如：N26SBX-TR0001 或優惠碼" />
+    <button type="button" class="btn btn-scan" id="toggleScanBtn" onclick="toggleScanner()">開啟相機掃描 QR Code</button>
+    <div id="reader" style="display:none;"></div>
+
+    <button type="button" class="btn btn-submit" id="submitBtn" onclick="submitForm()">送出登記</button>
+    <div id="statusBox" class="status-box"></div>
+  </div>
+
+  <script>
+    const GAS_WEB_APP_URL = 'https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec';
+
+    let selectedCategory = '美甲';
+    let html5QrCode = null;
+    let isScanning = false;
+
+    // 從網址參數讀取 ig_user_id（例如 ?ig_user_id=17841400000000000）
+    (function initPresetParams() {
+      const params = new URLSearchParams(window.location.search);
+      const presetId = (params.get('ig_user_id') || '').trim();
+      if (presetId) {
+        document.getElementById('igUserId').value = presetId;
+      }
+    })();
+
+    function selectCategory(el) {
+      document.querySelectorAll('.radio-card').forEach(c => c.classList.remove('active'));
+      el.classList.add('active');
+      selectedCategory = el.dataset.value;
+    }
+
+    async function toggleScanner() {
+      const readerEl = document.getElementById('reader');
+      const btn = document.getElementById('toggleScanBtn');
+
+      if (isScanning && html5QrCode) {
+        await html5QrCode.stop();
+        readerEl.style.display = 'none';
+        btn.textContent = '開啟相機掃描 QR Code';
+        isScanning = false;
+        return;
+      }
+
+      readerEl.style.display = 'block';
+      btn.textContent = '關閉相機掃描';
+      html5QrCode = new Html5Qrcode('reader');
+
+      try {
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          async (decodedText) => {
+            document.getElementById('qrCodeRaw').value = decodedText.trim();
+            await html5QrCode.stop();
+            readerEl.style.display = 'none';
+            btn.textContent = '重新掃描 QR Code';
+            isScanning = false;
+          },
+          () => {}
+        );
+        isScanning = true;
+      } catch (err) {
+        showStatus('無法開啟相機（請確認使用 HTTPS 與允許相機權限），或直接手動輸入 QR Code 內容。', false);
+        readerEl.style.display = 'none';
+        btn.textContent = '開啟相機掃描 QR Code';
+        isScanning = false;
+      }
+    }
+
+    async function submitForm() {
+      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes('YOUR_DEPLOYMENT_ID')) {
+        showStatus('請先在 index.html 填入正確的 Google Apps Script Web App 網址。', false);
+        return;
+      }
+
+      const payload = {
+        ig_user_id: document.getElementById('igUserId').value.trim(),
+        customer_name: document.getElementById('customerName').value.trim(),
+        qr_code_raw: document.getElementById('qrCodeRaw').value.trim(),
+        category: selectedCategory,
+      };
+
+      const submitBtn = document.getElementById('submitBtn');
+      submitBtn.disabled = true;
+      submitBtn.textContent = '登記中...';
+
+      try {
+        // 使用 text/plain;charset=utf-8 避免瀏覽器發出 CORS OPTIONS 預檢請求
+        const response = await fetch(GAS_WEB_APP_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify(payload),
+        });
+
+        const text = await response.text();
+        const res = JSON.parse(text);
+
+        if (res && res.ok) {
+          showStatus(
+            `${res.message}\n紀錄編號：${res.record_id}\nIG 通知狀態：${res.ig_notify_status}`,
+            true
+          );
+          document.getElementById('qrCodeRaw').value = '';
+        } else {
+          showStatus(res ? res.message : '登記失敗，請稍後再試', false);
+        }
+      } catch (err) {
+        showStatus('連線或解析失敗：' + err.message, false);
+      } finally {
+        submitBtn.disabled = false;
+        submitBtn.textContent = '送出登記';
+      }
+    }
+
+    function showStatus(msg, isOk) {
+      const box = document.getElementById('statusBox');
+      box.textContent = msg;
+      box.className = 'status-box ' + (isOk ? 'ok' : 'err');
+    }
+  </script>
+</body>
+</html>
